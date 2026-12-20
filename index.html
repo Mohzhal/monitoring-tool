@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ToolTrack | Tool Management & Mini-MRP</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="app">
+
+<aside class="sidebar">
+  <div class="sidebar-inner">
+    <div class="brand">
+      <div class="logo">T</div>
+      <div><b>ToolTrack</b><span>Tool Management &amp; Mini-MRP</span></div>
+    </div>
+
+    <nav class="nav" role="tablist">
+      <button class="tab active" data-tab="monitor">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        <span class="tab-label">Monitoring Tool &amp; Batch</span>
+        <span class="tab-count tab-alert hidden" id="pendingCount">0</span>
+      </button>
+      <button class="tab" data-tab="batch">
+        <svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/></svg>
+        <span class="tab-label">Batch untuk MIGO</span>
+      </button>
+      <button class="tab" data-tab="mrp">
+        <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+        <span class="tab-label">MRP Suggestion Order</span>
+        <span class="tab-count" id="mrpCount">0</span>
+      </button>
+      <button class="tab" data-tab="history">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span class="tab-label">Riwayat Transaksi</span>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="status-line"><span class="live-dot" id="liveDot"></span><span id="connectionStatus">Menghubungkan...</span></div>
+      <div class="date" id="currentDate"></div>
+      <div class="small" id="lastUpdated"></div>
+      <div class="side-actions">
+        <button id="bellBtn" class="bell" aria-label="Notifikasi" title="Notifikasi">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+          <span class="bell-badge hidden" id="bellCount">0</span>
+        </button>
+        <button id="refreshBtn" class="btn btn-light">↻ Refresh</button>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<div id="bellPanel" class="bell-panel hidden">
+  <div class="bell-title">Notifikasi</div>
+  <div class="table-wrap">
+    <table class="compact">
+      <thead><tr><th>Level</th><th>Notifikasi</th><th>Material</th><th>Batch</th><th>SLoc</th><th>Cost Center</th><th>Detail</th></tr></thead>
+      <tbody id="notificationTable"><tr><td colspan="7" class="empty">Tidak ada notifikasi.</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<main class="container">
+
+  <!-- TAB 1: MONITORING -->
+  <section class="tab-panel active" id="tab-monitor">
+    <h2 class="page-title">Monitoring Tool &amp; Batch</h2>
+    <div class="kpi-grid" id="kpiCards"></div>
+
+    <h3>Ringkasan SLoc</h3>
+    <div class="table-wrap">
+      <table class="compact">
+        <thead>
+          <tr>
+            <th>SLoc</th><th>Jenis</th><th class="num">Batch</th>
+            <th class="num">Stock SAP</th><th class="num">Fisik (pcs)</th><th class="num">Terpakai</th>
+          </tr>
+        </thead>
+        <tbody id="slocTable"><tr><td colspan="6" class="empty">Memuat...</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="bar">
+      <h3>Monitoring per Material · SLoc · Batch · Cost Center</h3>
+      <button class="btn btn-primary" id="exportBtn">Export CSV</button>
+    </div>
+
+    <div class="filter-grid">
+      <input id="searchInput" type="search" placeholder="Cari material, batch, atau cost center...">
+      <select id="slocFilter"><option value="">Semua SLoc</option></select>
+      <select id="typeFilter">
+        <option value="">Semua Jenis</option>
+        <option value="Baru">Baru (1010)</option>
+        <option value="Regrind">Regrind (1080)</option>
+        <option value="Tidak dikenal">Tidak dikenal</option>
+      </select>
+      <select id="statusFilter">
+        <option value="">Semua Status</option>
+        <option value="open">Masih ada sisa (&gt; 0)</option>
+        <option value="Perhatian">Perhatian</option>
+        <option value="Habis">Habis</option>
+        <option value="NG / Scrap">NG / Scrap</option>
+        <option value="CC belum diisi">CC belum diisi</option>
+      </select>
+    </div>
+
+    <p id="formMsg" class="form-msg"></p>
+    <datalist id="ccList"></datalist>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Material</th><th>Batch</th><th>SLoc</th><th>Jenis</th><th>Cost Center</th>
+            <th class="num">Pcs Fisik</th>
+            <th class="num">Umur Terpakai</th>
+            <th class="num">Sisa Umur</th>
+            <th class="num">Stock SAP</th>
+            <th class="num">Fisik Gudang</th>
+            <th class="num">Selisih (SAP − Fisik)</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="monitoringTable"><tr><td colspan="12" class="empty">Memuat data...</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 2: BATCH UNTUK MIGO -->
+  <section class="tab-panel" id="tab-batch">
+    <h2 class="page-title">Batch untuk MIGO</h2>
+    <p class="muted">Pilih batch yang tersedia sebelum input MIGO. Batch bertanda ★ adalah rekomendasi
+      (cost center sama → masih ada sisa umur → fisik ada → SLoc 1010 dulu). Batch scrap/NG dan stock 0 tidak ditampilkan.</p>
+
+    <div class="seg">
+      <button class="btn seg-btn active" data-mode="res">Via Reservation</button>
+      <button class="btn seg-btn" data-mode="mat">Via Material</button>
+    </div>
+
+    <div id="bpResBox" class="bp-box">
+      <label for="bpRes">No. Reservation</label>
+      <input id="bpRes" list="bpResList" placeholder="mis. RES-9001" autocomplete="off">
+      <datalist id="bpResList"></datalist>
+    </div>
+
+    <div id="bpMatBox" class="bp-box hidden">
+      <label for="bpMat">Material tool</label>
+      <input id="bpMat" list="bpMatList" placeholder="mis. IDIE2R1690" autocomplete="off">
+      <datalist id="bpMatList"></datalist>
+    </div>
+
+    <p id="bpMsg" class="form-msg"></p>
+    <div id="bpResult"></div>
+  </section>
+
+  <!-- TAB 3: MRP -->
+  <section class="tab-panel" id="tab-mrp">
+    <h2 class="page-title">MRP Suggestion Order</h2>
+    <div class="bar">
+      <div>
+        <h3>MRP Suggestion Order (Outside SAP)</h3>
+        <p class="muted">Demand = Σ (Order_Qty − Qty_Confirmed) × Qty BOM, hanya order yang masih terbuka.
+          Net = Demand + Safety − Total Stock. Order dibulatkan ke atas per pcs, lalu MOQ.</p>
+      </div>
+      <button class="btn btn-primary" id="exportMrpBtn">Export CSV</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Material</th><th>Deskripsi</th>
+            <th class="num">Total Demand</th>
+            <th class="num">Stock 1010 (Baru)</th>
+            <th class="num">Stock 1080 (Regrind)</th>
+            <th class="num">Total Stock</th>
+            <th class="num">Safety Stock</th>
+            <th class="num">Net Requirement</th>
+            <th class="num">MOQ</th>
+            <th class="num">Saran Order (pcs)</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="mrpTable"><tr><td colspan="11" class="empty">Memuat data...</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 4: RIWAYAT -->
+  <section class="tab-panel" id="tab-history">
+    <h2 class="page-title">Riwayat Transaksi</h2>
+    <h3>Riwayat Transaksi SAP <span class="muted">(100 terbaru)</span></h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Waktu</th><th>Movement</th><th>Dokumen</th><th>Material</th><th>Batch</th>
+            <th>SLoc</th><th>Jenis</th><th class="num">Qty BOM</th><th class="num">Pcs</th>
+            <th>Cost Center</th><th>CC Diinput</th>
+          </tr>
+        </thead>
+        <tbody id="historyTable"><tr><td colspan="11" class="empty">Belum ada transaksi.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+</div>
+
+<script src="app.js"></script>
+<script src="batch-picker.js"></script>
+</body>
+</html>

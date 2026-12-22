@@ -6,8 +6,9 @@
 (function () {
   const CLOSED_RES = ["DLFL", "CLSD", "DEL", "DELETED", "FINAL"];
   const el = id => document.getElementById(id);
-  const sel = {};          // pilihan batch per baris reservation (bertahan saat auto-refresh)
+  const sel = {};          // HANYA pilihan manual user per item reservation (bertahan saat auto-refresh)
   let mode = "res";
+  let view = [];           // hasil alokasi terakhir, dipakai tombol "Salin semua"
 
   /* ---- Batch yang tersedia untuk 1 material, urut rekomendasi ---- */
   function batchesFor(material, ccHint) {
@@ -46,13 +47,15 @@
   const optLabel = (b, i) =>
     `${i === 0 ? "★ " : ""}${b.batch} · ${b.sloc} ${b.jenis} · sisa ${fmtM(b.remM)} · SAP ${fmtM(b.stockSAPm)} · fisik ${fmt(b.fisik, 0)}`;
 
-  function detail(b) {
+  function detail(b, leftM) {
     if (!b) return '<span class="cc-missing">Tidak ada batch tersedia</span>';
     const tags = [];
     if (b.remM > 0) tags.push('<span class="status status-warning">Lanjutkan batch ini (ada sisa umur)</span>');
     if (b.fisik <= 0) tags.push('<span class="status status-danger">Fisik gudang 0 — cek dulu</span>');
+    if (leftM !== undefined && leftM < 0) tags.push('<span class="status status-danger">Stok SAP kurang untuk qty open</span>');
+    const after = leftM === undefined ? "" : ` · Sisa stok setelah item ini <b>${fmtM(Math.max(leftM, 0))}</b>`;
     return `Stock SAP <b>${fmtM(b.stockSAPm)}</b> · Fisik <b>${fmt(b.fisik, 0)}</b> pcs · ` +
-           `Terpakai ${fmtM(b.usedM)} · Sisa umur <b>${fmtM(b.remM)}</b> · CC: ${esc(b.cc.join(", ") || "-")} ${tags.join(" ")}`;
+           `Terpakai ${fmtM(b.usedM)} · Sisa umur <b>${fmtM(b.remM)}</b> · CC: ${esc(b.cc.join(", ") || "-")}${after} ${tags.join(" ")}`;
   }
 
   /* ---- Reservation terbuka ---- */
@@ -64,12 +67,34 @@
     })).filter(r => r.no && r.material && r.openM > 0 && !CLOSED_RES.includes(r.status));
   }
 
+  /* ---- Alokasi batch per item (urut nomor item) ----
+     Pilihan manual didahulukan; item lain otomatis memakai batch rekomendasi
+     yang stok SAP-nya masih cukup, lalu pindah ke batch berikutnya bila habis. */
+  function allocate(items) {
+    const sorted = items.slice().sort((a, b) => text(a.item).localeCompare(text(b.item), undefined, { numeric: true }));
+    const rows = sorted.map(it => ({ it, k: key(it.no, it.item, it.material), list: batchesFor(it.material, it.cc), b: null, leftM: 0 }));
+    const left = {};
+    rows.forEach(r => r.list.forEach(x => { left[key(x.material, x.sloc, x.batch)] = x.stockSAPm; }));
+    const take = (r, b) => { const kb = key(b.material, b.sloc, b.batch); left[kb] -= r.it.openM; r.b = b; r.leftM = left[kb]; };
+
+    rows.forEach(r => {                                   // 1) pilihan manual
+      const b = r.list.find(x => x.batch + "|" + x.sloc === sel[r.k]);
+      if (b) take(r, b);
+    });
+    rows.forEach(r => {                                   // 2) otomatis
+      if (r.b || !r.list.length) return;
+      take(r, r.list.find(x => left[key(x.material, x.sloc, x.batch)] >= r.it.openM) || r.list[0]);
+    });
+    return rows;
+  }
+
   function renderRes() {
     const all = openReservations();
     el("bpResList").innerHTML = [...new Set(all.map(r => r.no))].map(n => `<option value="${esc(n)}">`).join("");
 
     const box = el("bpResult");
     const no = text(el("bpRes").value).toLowerCase();
+    view = [];
 
     if (!all.length) { box.innerHTML = '<p class="muted">Belum ada data di tab Reservation (atau semua sudah terambil).</p>'; return; }
     if (!no) { box.innerHTML = `<p class="muted">${new Set(all.map(r => r.no)).size} reservation terbuka. Ketik / pilih nomor reservation.</p>`; return; }
@@ -77,22 +102,24 @@
     const items = all.filter(r => r.no.toLowerCase() === no);
     if (!items.length) { box.innerHTML = '<p class="muted">Reservation tidak ditemukan / sudah selesai.</p>'; return; }
 
-    box.innerHTML = `<div class="table-wrap"><table><thead><tr>
+    view = allocate(items);
+
+    box.innerHTML = `
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px">
+      <button class="btn btn-primary bp-copy-all">Salin semua batch (${view.length} item)</button>
+      <button class="btn seg-btn bp-copy-sloc">Salin semua SLoc</button>
+      <span class="muted" style="margin:0">Urut per item. Di MIGO klik sel Batch baris pertama, lalu Ctrl+V.</span>
+    </div>
+    <div class="table-wrap"><table><thead><tr>
       <th>Item</th><th>Material</th><th class="num">Qty Open</th><th>Prod Order</th><th>Cost Center</th><th>Batch</th><th>Detail batch</th><th></th>
-    </tr></thead><tbody>${items.map(it => {
-      const k = key(it.no, it.item, it.material);
-      const list = batchesFor(it.material, it.cc);
-      let b = list.find(x => x.batch + "|" + x.sloc === sel[k]) || list[0];
-      if (b) sel[k] = b.batch + "|" + b.sloc;
-      return `<tr data-k="${esc(k)}" data-mat="${esc(it.material)}" data-cc="${esc(it.cc)}">
+    </tr></thead><tbody>${view.map(({ it, k, list, b, leftM }) => `<tr data-k="${esc(k)}">
         <td>${esc(it.item || "-")}</td><td><strong>${esc(it.material)}</strong></td>
         <td class="num">${fmtM(it.openM)}</td><td>${esc(it.prod || "-")}</td><td>${esc(it.cc || "-")}</td>
         <td>${list.length ? `<select class="bp-sel">${list.map((x, i) =>
               `<option value="${esc(x.batch + "|" + x.sloc)}" ${x === b ? "selected" : ""}>${esc(optLabel(x, i))}</option>`).join("")}</select>` : "-"}</td>
-        <td class="bp-detail">${detail(b)}</td>
+        <td class="bp-detail">${detail(b, b ? leftM : undefined)}</td>
         <td>${b ? `<button class="btn btn-primary bp-copy" data-batch="${esc(b.batch)}">Salin batch</button>` : ""}</td>
-      </tr>`;
-    }).join("")}</tbody></table></div>`;
+      </tr>`).join("")}</tbody></table></div>`;
   }
 
   /* ---- Cari via material ---- */
@@ -123,13 +150,13 @@
   window.renderBatchPicker = function () {
     el("bpResBox").classList.toggle("hidden", mode !== "res");
     el("bpMatBox").classList.toggle("hidden", mode !== "mat");
-    document.querySelectorAll(".seg-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
+    document.querySelectorAll(".seg-btn[data-mode]").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
     mode === "res" ? renderRes() : renderMat();
     reportHeight();
   };
 
-  function copy(txt) {
-    const done = () => { const m = el("bpMsg"); m.textContent = `Batch ${txt} disalin — tempel di MIGO.`; m.className = "form-msg ok"; };
+  function copy(txt, msg) {
+    const done = () => { const m = el("bpMsg"); m.textContent = msg; m.className = "form-msg ok"; };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, done);
     else { const t = document.createElement("textarea"); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); done(); }
   }
@@ -144,24 +171,29 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
-    document.querySelectorAll(".seg-btn").forEach(b => b.addEventListener("click", () => { mode = b.dataset.mode; renderBatchPicker(); }));
+    document.querySelectorAll(".seg-btn[data-mode]").forEach(b => b.addEventListener("click", () => { mode = b.dataset.mode; renderBatchPicker(); }));
     el("bpRes").addEventListener("input", renderBatchPicker);
     el("bpMat").addEventListener("input", renderBatchPicker);
 
     el("bpResult").addEventListener("change", e => {
       if (!e.target.classList.contains("bp-sel")) return;
-      const tr = e.target.closest("tr");
-      sel[tr.dataset.k] = e.target.value;
-      const [batch, sloc] = e.target.value.split("|");
-      const b = batchesFor(tr.dataset.mat, tr.dataset.cc).find(x => x.batch === batch && x.sloc === sloc);
-      tr.querySelector(".bp-detail").innerHTML = detail(b);
-      const btn = tr.querySelector(".bp-copy");
-      if (btn) btn.dataset.batch = batch;
+      sel[e.target.closest("tr").dataset.k] = e.target.value;
+      renderRes();                                  // hitung ulang alokasi item lain
     });
 
     el("bpResult").addEventListener("click", e => {
-      const btn = e.target.closest(".bp-copy");
-      if (btn) copy(btn.dataset.batch);
+      const one = e.target.closest(".bp-copy");
+      if (one) return copy(one.dataset.batch, `Batch ${one.dataset.batch} disalin — tempel di MIGO.`);
+
+      // satu nilai per baris (urut item), pakai CRLF agar terbaca SAP GUI sebagai baris terpisah
+      if (e.target.closest(".bp-copy-all")) {
+        const lines = view.map(r => (r.b ? r.b.batch : ""));
+        return copy(lines.join("\r\n"), `${lines.filter(Boolean).length} batch disalin. Di MIGO klik sel Batch baris pertama, lalu Ctrl+V.`);
+      }
+      if (e.target.closest(".bp-copy-sloc")) {
+        const lines = view.map(r => (r.b ? r.b.sloc : ""));
+        return copy(lines.join("\r\n"), `${lines.filter(Boolean).length} SLoc disalin. Di MIGO klik sel SLoc baris pertama, lalu Ctrl+V.`);
+      }
     });
   });
 })();
